@@ -14,7 +14,7 @@ Ambiguous, deleted or changed notes stay in the output with a review status. Bud
 
 Signelet works with native [STAM](https://annotation.github.io/stam) annotation stores. Its [fixed edit model](#what-agreement-means) decides which notes can transfer; STAM handles resources, note data, transposition and provenance.
 
-[Start a resumable review](#start-a-resumable-review) · [Run the offline example](#try-the-example) · [Read the validation record](docs/validation.md)
+[Preview a choice](#preview-a-choice) · [Start a resumable review](#start-a-resumable-review) · [Run the offline example](#try-the-example) · [Read the validation record](docs/validation.md)
 
 This checkout is **0.2.2.dev0**, an unreleased product successor. The
 [original v0.2.1 release](https://github.com/nazeeh111/Signelet/releases/tag/v0.2.1)
@@ -48,6 +48,27 @@ signelet --version
 
 Installation also downloads the required `stam==0.12.1` dependency unless it is already available. Runtime is local and makes no network requests. Signelet's original code is MIT; STAM is GPL-3.0-only and is neither bundled nor relicensed. See [dependency and lineage terms](LICENSE).
 
+## Preview a choice
+
+One pin can change the destination of another note. From the checkout, after
+installing Signelet, run the [disposable example](examples/preview.py).
+
+```sh
+python examples/preview.py
+```
+
+The example uses the native engine and reopens the saved session. With the
+bundled three-note store, the choice **blue 9 → 19** has these consequences.
+
+| Note | Saved result | Projected result |
+| --- | --- | --- |
+| `blue` | Review | Edited span `[19, 23)` |
+| `boat` | Review | Edited span `[29, 33)` |
+| `very` | Review | Still needs review |
+
+Offsets count Unicode code points. The projected spans depend on the pin and
+the edit model. The program verifies that the journal bytes remain unchanged.
+
 ## Start a resumable review
 
 A saved session keeps the exact original inline store, selected notes and an
@@ -57,7 +78,7 @@ the same native integration. It never treats an assumption as ground truth or
 turns an unknown/unsupported note into a certain transfer.
 
 ```sh
-signelet session start examples/session-review.stam.json --source old --target new --note very --note blue --note boat --directory my-review
+signelet session start examples/session-review.stam.json --source old --target new --note very --note blue --note boat --directory my-review --summary
 signelet session serve my-review --port 8768
 # Exit 1 from start is expected while a note needs review.
 # Open the exact URL printed by serve in your browser. No browser autoopens.
@@ -84,20 +105,44 @@ loopback URL. `--port 0` chooses an available port. Ctrl-C stops that server;
 the saved journal remains available for resume. The server is scoped to those same original notes; open another project's session
 with `session resume` into a new directory. It uses no external service.
 
-The CLI also supports the whole workflow. Obtain the current `revision` from
-`session status`; then choose one currently offered character:
+### Review from a terminal
+
+Close the local server first. Use the saved `revision` from `status` in place
+of `CURRENT_REVISION`. You can preview more than one offered choice against the
+same saved revision. Run `step` only when you accept a specific assumption.
 
 ```sh
-signelet session status my-review
-signelet session step my-review --revision CURRENT_REVISION --note very --source-offset 4 --target-offset 9
-signelet session snapshot my-review --output saved-session.json
-signelet session resume saved-session.json --directory continued-review
-signelet session export continued-review --output native-review.zip
-signelet session replay native-review.zip --directory independently-replayed
+signelet session status my-review --summary
+signelet session preview my-review --revision CURRENT_REVISION --note blue --source-offset 9 --target-offset 19
+# Optional. Recompute and save the choice after inspecting its effects.
+signelet session step my-review --revision CURRENT_REVISION --note blue --source-offset 9 --target-offset 19 --summary
+signelet session snapshot my-review --output saved-session.json --summary
+signelet session resume saved-session.json --directory continued-review --summary
+signelet session export continued-review --output native-review.zip --summary
+signelet session replay native-review.zip --directory independently-replayed --summary
 ```
 
-Close the local server before using CLI commands on its session directory. One
-kernel advisory lock owns writes, releases on process exit, and does not require
+- **Preview** uses the same native validation and recomputation as `step`.
+  `saved` is false. `before.revision` identifies the saved journal.
+  `after.revision` identifies the proposed journal. A preview can return
+  **0** for projected completion or **1** for remaining review. Both leave
+  the saved session alone. A stale or unavailable choice returns **2**.
+  Read `status` again if another command has changed the journal.
+- **Changes** include other notes whose status, reason, spans or displayed
+  offers would differ. The `unchanged` count covers the remaining notes.
+  A pin can reduce the possible destinations while leaving the status at
+  `review`.
+- **Summary** is optional for commands that print a full session. It lists
+  every selected note and its eligible endpoint offsets. `truncated` flags
+  a bounded candidate list. Empty offers do not imply agreement. Check the
+  status and `remaining_steps` before proposing further choices.
+- **Privacy** applies to the JSON view. Preview and summary omit resource
+  text, native annotation data and journal entries. IDs, positions and
+  counts can still be sensitive. Files saved by snapshot and export retain
+  their full contents. Without `--summary`, the original full views remain
+  available.
+
+One kernel advisory lock owns writes, releases on process exit, and does not require
 PID-age deletion after a crash. Journal replacement is staged and fsynced;
 ordinary process interruption leaves an old or new complete journal. This is
 local POSIX ownership, not a distributed lock or universal power-loss guarantee.
