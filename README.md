@@ -136,6 +136,12 @@ signelet session replay native-review.zip --directory independently-replayed --s
   every selected note and its eligible endpoint offsets. `truncated` flags
   a bounded candidate list. Empty offers do not imply agreement. Check the
   status and `remaining_steps` before proposing further choices.
+- **Pin counts** appear in summaries and both preview states. `initial_pins`
+  counts the supplied `--pin` pairs. `assumptions` counts accepted journal
+  steps. Their sum is `total_pins`. A note can resolve from an initial pin
+  alone. `remaining_steps` is the smaller of the remaining 32 journal slots
+  and 2,000 total pin slots. An unresolved note may have no eligible choices
+  even with room left. At zero, offers disappear from the compact view.
 - **Privacy** applies to the JSON view. Preview and summary omit resource
   text, native annotation data and journal entries. IDs, positions and
   counts can still be sensitive. Files saved by snapshot and export retain

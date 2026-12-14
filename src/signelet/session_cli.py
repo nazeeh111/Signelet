@@ -17,6 +17,9 @@ from .session import (
     replay_bundle,
 )
 
+# V1 review._pins enforces this bound. Its source is part of the replay digest.
+MAX_PINS = 2_000
+
 
 def _parser():
     parser = argparse.ArgumentParser(
@@ -48,9 +51,11 @@ def _parser():
         action="append",
         default=[],
         metavar="OLD:NEW",
-        help="Prior code-point assumption, repeat as needed",
+        help="Prior code-point assumption. Up to 2,000 pins including journal steps.",
     )
-    start.add_argument("--max-band", type=int, default=64, help="Per-segment band limit (default 64)")
+    start.add_argument(
+        "--max-band", type=int, default=64, help="Per-segment band limit (default 64)"
+    )
     start.add_argument(
         "--cell-limit",
         type=int,
@@ -68,7 +73,9 @@ def _parser():
         help="Reopen a saved session in a new directory",
         description="Replay saved choices with the matching implementation and native STAM version.",
     )
-    resume.add_argument("journal", type=Path, help="Session JSON including both texts and note data")
+    resume.add_argument(
+        "journal", type=Path, help="Session JSON including both texts and note data"
+    )
     for command in (start, replay, resume):
         command.add_argument("--directory", type=Path, required=True, help="New session directory")
         _summary_option(command)
@@ -144,7 +151,7 @@ def _create(args):
     return None
 
 
-def _note(row):
+def _note(row, remaining_steps):
     # Allowlist only metadata. No source/edited text or native data previews.
     note = {key: row[key] for key in ("status", "source", "target", "reason")}
     note["offers"] = [
@@ -155,26 +162,35 @@ def _note(row):
             "deletion_possible": endpoint["deletion_possible"],
         }
         for endpoint in row["endpoints"]
+        if remaining_steps
     ]
     return note
 
 
 def _state(view):
+    steps = view["assumptions"]
+    total_pins = len(view["payload"]["binding"]["base_pins"])
     return {
         "revision": view["revision"],
         "status": view["status"],
-        "assumptions": view["assumptions"],
-        "remaining_steps": MAX_STEPS - view["assumptions"],
+        "assumptions": steps,
+        "initial_pins": total_pins - steps,
+        "total_pins": total_pins,
+        "remaining_steps": min(MAX_STEPS - steps, MAX_PINS - total_pins),
         "counts": view["payload"]["counts"],
     }
 
 
 def _summary(view):
+    state = _state(view)
     return {
         "schema": "signelet-review-summary-v1",
-        **_state(view),
+        **state,
         "unit": view["payload"]["unit"],
-        "notes": [{"id": row["id"], **_note(row)} for row in view["payload"]["rows"]],
+        "notes": [
+            {"id": row["id"], **_note(row, state["remaining_steps"])}
+            for row in view["payload"]["rows"]
+        ],
         "warning": view["warning"],
     }
 
@@ -185,12 +201,14 @@ def _preview(owner, revision, choice):
     current = owner.read_session()
     proposed = current.step(choice, revision)
     before, after = current.view(), proposed.view()
+    start, end = _state(before), _state(after)
     rows = before["payload"]["rows"]
     changes = []
     for left, right in zip(rows, after["payload"]["rows"], strict=True):
         if left["id"] != right["id"]:
             raise ValueError("selected notes changed during preview")
-        old, new = _note(left), _note(right)
+        old = _note(left, start["remaining_steps"])
+        new = _note(right, end["remaining_steps"])
         if old != new:
             changes.append({"id": left["id"], "before": old, "after": new})
     # Reject a concurrent outside edit even if the detached computation succeeded.
@@ -200,8 +218,8 @@ def _preview(owner, revision, choice):
         "saved": False,
         "unit": before["payload"]["unit"],
         "choice": choice,
-        "before": _state(before),
-        "after": _state(after),
+        "before": start,
+        "after": end,
         "changes": changes,
         "unchanged": len(rows) - len(changes),
         "warning": after["warning"],

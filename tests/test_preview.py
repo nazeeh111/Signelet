@@ -1,6 +1,7 @@
 """Native previews compare all selected notes and preserve the actual journal."""
 
 import contextlib
+import hashlib
 import io
 import json
 import tempfile
@@ -11,7 +12,7 @@ from unittest.mock import patch
 from test_native import fixture
 
 from signelet.cli import main
-from signelet.session import ReviewSession, SessionOwner
+from signelet.session import ReviewSession, SessionOwner, encoded
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "session-review.stam.json"
 
@@ -92,7 +93,7 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.journal.read_bytes(), self.original)
         self.assertEqual(self.call("status", self.directory, "--summary"), self.initial)
         saved = self.choose("step", "blue", 9, 19)
-        for k in ("revision", "status", "assumptions", "counts"):
+        for k in preview["after"]:
             self.assertEqual(saved[k], preview["after"][k])
         self.choose("preview", "very", 4, 9, code=2)
         self.assertEqual(self.call("status", self.directory, "--summary"), saved)
@@ -201,3 +202,101 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(preview["after"]["status"], "complete")
         self.assertEqual(preview["changes"][0]["after"]["target"], [2, 3])
         self.assertEqual(self.call("status", directory, "--summary"), result)
+
+    def test_prior_pin_is_visible_even_with_an_empty_journal(self):
+        summary = self.call(
+            "start",
+            EXAMPLE.with_name("repeated.stam.json"),
+            "--source",
+            "original",
+            "--target",
+            "edited",
+            "--note",
+            "very",
+            "--note",
+            "boat",
+            "--pin",
+            "4:9",
+            "--directory",
+            self.directory.parent / "pinned",
+            "--summary",
+            code=0,
+        )
+        self.assertEqual(summary["notes"][0]["target"], [9, 13])
+        self.assertEqual(summary["assumptions"], 0)
+        self.assertEqual(summary["initial_pins"], 1)
+        self.assertEqual(summary["total_pins"], 1)
+
+    def test_preview_counts_pins_against_the_native_limit(self):
+        n = 2_000
+        path = self.directory.parent / "pinned.stam.json"
+        path.write_text(
+            fixture("a" * n + "b", "a" * n + "bb", [("item", n, n + 1)]).to_json_string()
+        )
+        for start in (n - 1, n):
+            dest = self.directory.parent / f"pins-{start}"
+            summary = self.call(
+                "start",
+                path,
+                "--source",
+                "old",
+                "--target",
+                "new",
+                "--note",
+                "item",
+                "--directory",
+                dest,
+                "--summary",
+                *(arg for i in range(start) for arg in ("--pin", f"{i}:{i}")),
+            )
+            self.assertEqual(summary["remaining_steps"], n - start)
+            self.assertEqual(summary["initial_pins"], start)
+            self.assertEqual(summary["total_pins"], start)
+            if start == n:
+                self.assertEqual(summary["notes"][0]["offers"], [])
+                continue
+            preview = self.call(
+                "preview",
+                dest,
+                "--revision",
+                summary["revision"],
+                "--note",
+                "item",
+                "--source-offset",
+                n,
+                "--target-offset",
+                n,
+                code=0,
+            )
+            self.assertEqual(preview["before"]["remaining_steps"], 1)
+            self.assertEqual(preview["after"]["initial_pins"], start)
+            self.assertEqual(preview["after"]["assumptions"], 1)
+            self.assertEqual(preview["after"]["total_pins"], n)
+            self.assertEqual(preview["after"]["remaining_steps"], 0)
+
+    def test_final_journal_choice_removes_offers_even_for_unresolved_notes(self):
+        # Construct the prefix once. Opening replays every choice natively.
+        names = [f"note{i}" for i in range(33)]
+        store = fixture("a" * 33, "a" * 66, [(name, i, i + 1) for i, name in enumerate(names)])
+        raw = store.to_json_string().encode()
+        doc = json.loads(ReviewSession.start(raw, "old", "new", names).bytes())
+        for i in range(31):
+            doc["journal"].append(
+                {
+                    "choice": {"note_id": names[i], "source_offset": i, "target_offset": i},
+                    "prior_revision": hashlib.sha256(encoded(doc)).hexdigest(),
+                }
+            )
+        self.journal.write_bytes(encoded(doc))
+        self.revision = hashlib.sha256(self.journal.read_bytes()).hexdigest()
+        preview = self.choose("preview", names[31], 31, 31)
+        self.assertEqual(preview["before"]["remaining_steps"], 1)
+        self.assertEqual(preview["after"]["remaining_steps"], 0)
+        last = next(change for change in preview["changes"] if change["id"] == names[32])
+        self.assertTrue(last["before"]["offers"])
+        self.assertEqual(last["after"]["offers"], [])
+        saved = self.choose("step", names[31], 31, 31)
+        self.assertEqual(saved["assumptions"], 32)
+        self.assertEqual(saved["remaining_steps"], 0)
+        self.assertEqual(saved["notes"][-1]["status"], "review")
+        self.assertEqual(saved["notes"][-1]["offers"], [])
