@@ -26,6 +26,29 @@ The start and status commands return **1**, a valid saved result needing review:
 These are zero-based Unicode code-point positions with an excluded end. They are
 not UTF-16 offsets or grapheme counts. No normalization is performed.
 
+## Compare the two hints
+
+On the current checkout, run `signelet session status review-two-notes --summary`.
+Replace `CURRENT_REVISION` below with the printed revision. Both previews use
+that same revision.
+
+```sh
+signelet session preview review-two-notes --revision CURRENT_REVISION --note very --source-offset 4 --target-offset 4
+signelet session preview review-two-notes --revision CURRENT_REVISION --note very --source-offset 4 --target-offset 9
+```
+
+The first assumption still permits competing alignments for the rest of
+`very`. The second pins its first character to offset 9 and the model agrees
+on `[9,13)`. The saved review is unchanged until you accept a choice. The
+tool does not infer which occurrence the author intended.
+
+The [W3C annotation model](https://www.w3.org/TR/annotation-model/#text-position-selector)
+explains why positions can drift after edits.
+[Hypothesis](https://web.hypothes.is/blog/fuzzy-anchoring/) also uses quote
+and context matching for reattachment. Signelet keeps its stricter agreement
+rule. A preview runs that rule again through the same native STAM integration
+and shows the effect of the supplied assumption across the whole selection.
+
 ## Make the assumption visible
 
 Copy the exact `revision` printed by `status` into the following command.

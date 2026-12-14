@@ -1,5 +1,5 @@
 include README.md LICENSE
-recursive-include examples *.json
+recursive-include examples *.json *.py
 recursive-include tests *.py *.mjs
 recursive-include docs/assets *.svg *.png
 recursive-include docs *.md
